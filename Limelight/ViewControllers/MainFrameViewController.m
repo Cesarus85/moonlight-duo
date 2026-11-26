@@ -21,6 +21,7 @@
 #import "AppListResponse.h"
 #import "ServerInfoResponse.h"
 #import "StreamFrameViewController.h"
+#import "../Input/DuoDisplayLayout.h"
 #import "LoadingFrameViewController.h"
 #import "ComputerScrollView.h"
 #import "TemporaryApp.h"
@@ -36,6 +37,24 @@
 #import <VideoToolbox/VideoToolbox.h>
 
 #include <Limelight.h>
+
+typedef NS_ENUM(NSUInteger, MLStreamProfile) {
+    MLStreamProfileSettings,
+    MLStreamProfileTravel,
+    MLStreamProfileTravelSaver,
+};
+
+#if !TARGET_OS_TV
+typedef struct {
+    int width;
+    int height;
+    int fps;
+    int kbps;
+} MLStreamProfileVideo;
+
+static const MLStreamProfileVideo travelVideo = {1280, 900, 60, 10000};
+static const MLStreamProfileVideo travelSaverVideo = {1280, 900, 30, 5000};
+#endif
 
 @implementation MainFrameViewController {
     NSOperationQueue* _opQueue;
@@ -601,7 +620,7 @@ static NSMutableSet* hostList;
     [[self activeViewController] presentViewController:alertController animated:YES completion:nil];
 }
 
-- (void) prepareToStreamApp:(TemporaryApp *)app {
+- (void)prepareToStreamApp:(TemporaryApp *)app profile:(MLStreamProfile)profile {
     _streamConfig = [[StreamConfiguration alloc] init];
     _streamConfig.host = app.host.activeAddress;
     _streamConfig.httpsPort = app.host.httpsPort;
@@ -613,17 +632,27 @@ static NSMutableSet* hostList;
     TemporarySettings* streamSettings = [dataMan getSettings];
     
     _streamConfig.frameRate = [streamSettings.framerate intValue];
-    if (@available(iOS 10.3, *)) {
-        // Don't stream more FPS than the display can show
-        if (_streamConfig.frameRate > [UIScreen mainScreen].maximumFramesPerSecond) {
-            _streamConfig.frameRate = (int)[UIScreen mainScreen].maximumFramesPerSecond;
-            Log(LOG_W, @"Clamping FPS to maximum refresh rate: %d", _streamConfig.frameRate);
-        }
-    }
-    
     _streamConfig.height = [streamSettings.height intValue];
     _streamConfig.width = [streamSettings.width intValue];
-#if TARGET_OS_TV
+    _streamConfig.bitRate = [streamSettings.bitrate intValue];
+    UIWindow *window = self.view.window;
+#if !TARGET_OS_TV
+    if (profile != MLStreamProfileSettings) {
+        MLStreamProfileVideo video = profile == MLStreamProfileTravel ? travelVideo : travelSaverVideo;
+        _streamConfig.width = video.width;
+        _streamConfig.height = video.height;
+        _streamConfig.frameRate = video.fps;
+        _streamConfig.bitRate = video.kbps;
+    }
+    else if ([NSUserDefaults.standardUserDefaults boolForKey:MLMatchDisplayKey]) {
+        CGSize resolution = MLStreamSizeForDisplay(window);
+        if (resolution.width >= 64 && resolution.height >= 64) {
+            _streamConfig.width = (int)resolution.width;
+            _streamConfig.height = (int)resolution.height;
+            Log(LOG_I, @"Display-matched resolution: %dx%d", _streamConfig.width, _streamConfig.height);
+        }
+    }
+#else
     // Don't allow streaming 4K on the Apple TV HD
     struct utsname systemInfo;
     uname(&systemInfo);
@@ -633,8 +662,13 @@ static NSMutableSet* hostList;
         _streamConfig.height = 1080;
     }
 #endif
-    
-    _streamConfig.bitRate = [streamSettings.bitrate intValue];
+
+    UIScreen *screen = window.windowScene.screen ?: window.screen;
+    if (screen.maximumFramesPerSecond > 0 && _streamConfig.frameRate > screen.maximumFramesPerSecond) {
+        _streamConfig.frameRate = (int)screen.maximumFramesPerSecond;
+        Log(LOG_W, @"Clamping FPS to maximum refresh rate: %d", _streamConfig.frameRate);
+    }
+
     _streamConfig.optimizeGameSettings = streamSettings.optimizeGames;
     _streamConfig.playAudioOnPC = streamSettings.playAudioOnPC;
     _streamConfig.useFramePacing = streamSettings.useFramePacing;
@@ -702,6 +736,46 @@ static NSMutableSet* hostList;
 #endif
 }
 
+- (void)startStreamForApp:(TemporaryApp *)app profile:(MLStreamProfile)profile {
+    [_appManager stopRetrieving];
+    [self prepareToStreamApp:app profile:profile];
+    [self performSegueWithIdentifier:@"createStreamFrame" sender:nil];
+}
+
+#if !TARGET_OS_TV
+- (void)addStreamProfileActions:(UIAlertController *)alert app:(TemporaryApp *)app german:(BOOL)german {
+    NSString *settings = german ? @"Eigene Einstellungen" : @"My settings";
+    NSString *travel = german ? @"Unterwegs" : @"On the go";
+    NSString *saver = german ? @"Sparprofil" : @"Data saver";
+    NSString *bandwidthUnit = german ? @"Mbit/s" : @"Mbps";
+    NSString *(^presetTitle)(NSString *, MLStreamProfileVideo) = ^NSString *(NSString *name, MLStreamProfileVideo video) {
+        return [NSString stringWithFormat:@"%@ · %d FPS · %d %@", name, video.fps, video.kbps / 1000, bandwidthUnit];
+    };
+    [alert addAction:[UIAlertAction actionWithTitle:settings style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [self startStreamForApp:app profile:MLStreamProfileSettings];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:presetTitle(travel, travelVideo) style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [self startStreamForApp:app profile:MLStreamProfileTravel];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:presetTitle(saver, travelSaverVideo) style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [self startStreamForApp:app profile:MLStreamProfileTravelSaver];
+    }]];
+}
+#endif
+
+- (void)chooseStreamProfileForApp:(TemporaryApp *)app {
+#if TARGET_OS_TV
+    [self startStreamForApp:app profile:MLStreamProfileSettings];
+#else
+    BOOL german = [NSLocale.preferredLanguages.firstObject hasPrefix:@"de"];
+    NSString *message = german ? @"Profil für diesen Stream" : @"Profile for this stream";
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:app.name message:message preferredStyle:UIAlertControllerStyleAlert];
+    [self addStreamProfileActions:alert app:app german:german];
+    [alert addAction:[UIAlertAction actionWithTitle:german ? @"Abbrechen" : @"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [[self activeViewController] presentViewController:alert animated:YES completion:nil];
+#endif
+}
+
 - (void)appLongClicked:(TemporaryApp *)app view:(UIView *)view {
     Log(LOG_D, @"Long clicked app: %@", app.name);
     
@@ -711,7 +785,7 @@ static NSMutableSet* hostList;
     if (currentPosition != FrontViewPositionLeft) {
         // This must not be animated because we need the position
         // to change (and notify our callback to save settings data)
-        // before we call prepareToStreamApp.
+        // before the stream configuration is read.
         [[self revealViewController] revealToggleAnimated:NO];
     }
 #endif
@@ -737,19 +811,18 @@ static NSMutableSet* hostList;
                                           message:message
                                           preferredStyle:UIAlertControllerStyleActionSheet];
     
+#if TARGET_OS_TV
     [alertController addAction:[UIAlertAction
                                 actionWithTitle:currentApp == nil ? @"Launch App" : ([app.id isEqualToString:currentApp.id] ? @"Resume App" : @"Resume Running App") style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
-        if (currentApp != nil) {
-            Log(LOG_I, @"Resuming application: %@", currentApp.name);
-            [self prepareToStreamApp:currentApp];
-        }
-        else {
-            Log(LOG_I, @"Launching application: %@", app.name);
-            [self prepareToStreamApp:app];
-        }
-
-        [self performSegueWithIdentifier:@"createStreamFrame" sender:nil];
+        [self startStreamForApp:currentApp ?: app profile:MLStreamProfileSettings];
     }]];
+#else
+    BOOL german = [NSLocale.preferredLanguages.firstObject hasPrefix:@"de"];
+    if (currentApp != nil) {
+        alertController.message = [NSString stringWithFormat:german ? @"Profil für das laufende Spiel „%@“" : @"Profile for the running game “%@”", currentApp.name];
+    }
+    [self addStreamProfileActions:alertController app:currentApp ?: app german:german];
+#endif
     
     if (currentApp != nil) {
         [alertController addAction:[UIAlertAction actionWithTitle:
@@ -800,9 +873,8 @@ static NSMutableSet* hostList;
                                                     dispatch_async(dispatch_get_main_queue(), ^{
                                                         // If it succeeds and we're to start streaming, segue to the stream
                                                         if (![app.id isEqualToString:currentApp.id]) {
-                                                            [self prepareToStreamApp:app];
                                                             [self hideLoadingFrame: ^{
-                                                                [self performSegueWithIdentifier:@"createStreamFrame" sender:nil];
+                                                                [self chooseStreamProfileForApp:app];
                                                             }];
                                                         }
                                                         else {
@@ -832,22 +904,20 @@ static NSMutableSet* hostList;
     [alertController addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
 
     // these two lines are required for iPad support of UIAlertSheet
-    alertController.popoverPresentationController.sourceView = view;
-    
-    alertController.popoverPresentationController.sourceRect = CGRectMake(view.bounds.size.width / 2.0, view.bounds.size.height / 2.0, 1.0, 1.0); // center of the view
+    UIView *anchor = view.window != nil ? view : self.view;
+    alertController.popoverPresentationController.sourceView = anchor;
+    alertController.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(anchor.bounds), CGRectGetMidY(anchor.bounds), 1, 1);
     [[self activeViewController] presentViewController:alertController animated:YES completion:nil];
 }
 
 - (void) appClicked:(TemporaryApp *)app view:(UIView *)view {
     Log(LOG_D, @"Clicked app: %@", app.name);
     
-    [_appManager stopRetrieving];
-    
 #if !TARGET_OS_TV
     if (currentPosition != FrontViewPositionLeft) {
         // This must not be animated because we need the position
         // to change (and notify our callback to save settings data)
-        // before we call prepareToStreamApp.
+        // before the stream configuration is read.
         [[self revealViewController] revealToggleAnimated:NO];
     }
 #endif
@@ -856,8 +926,7 @@ static NSMutableSet* hostList;
         // If there's a running app, display a menu
         [self appLongClicked:app view:view];
     } else {
-        [self prepareToStreamApp:app];
-        [self performSegueWithIdentifier:@"createStreamFrame" sender:nil];
+        [self chooseStreamProfileForApp:app];
     }
 }
 

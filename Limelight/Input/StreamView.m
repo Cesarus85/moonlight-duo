@@ -7,6 +7,7 @@
 //
 
 #import "StreamView.h"
+#import "DuoDisplayLayout.h"
 #include <Limelight.h>
 #import "DataManager.h"
 #import "ControllerSupport.h"
@@ -44,6 +45,11 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     BOOL hasUserInteracted;
     
     NSDictionary<NSString *, NSNumber *> *dictCodes;
+    CGRect _videoViewport;
+    CGRect _lastVideoFrame;
+#if !TARGET_OS_TV
+    BOOL _allowTabletop;
+#endif
 }
 
 - (void) setupStreamView:(ControllerSupport*)controllerSupport
@@ -67,6 +73,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     self->touchHandler = [[RelativeTouchHandler alloc] initWithView:self];
 #else
     // iOS uses RelativeTouchHandler or AbsoluteTouchHandler depending on user preference
+    _allowTabletop = MLTabletopEnabled();
     if (settings.absoluteTouchMode) {
         self->touchHandler = [[AbsoluteTouchHandler alloc] initWithView:self];
     }
@@ -176,47 +183,61 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     }
 }
 
-- (CGSize) getVideoAreaSize {
-    if (self.bounds.size.width > self.bounds.size.height * streamAspectRatio) {
-        return CGSizeMake(self.bounds.size.height * streamAspectRatio, self.bounds.size.height);
-    } else {
-        return CGSizeMake(self.bounds.size.width, self.bounds.size.width / streamAspectRatio);
+- (CGRect)videoFrame {
+    CGRect viewport = CGRectIsEmpty(_videoViewport) ? self.bounds : _videoViewport;
+    return MLAspectFit(viewport, streamAspectRatio);
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    _videoViewport = self.bounds;
+
+#if !TARGET_OS_TV
+    CGRect controls = UIEdgeInsetsInsetRect(self.bounds, self.safeAreaInsets);
+    BOOL tabletop = NO;
+#if defined(__IPHONE_27_1)
+    if (@available(iOS 27.1, *)) {
+        if (_allowTabletop) {
+            // UIKit repeats layout when a division read during layout changes.
+            for (UIViewReservedRegion *region in [self reservedRegionsOfKind:UIViewReservedRegionKind.divisionRegionKind]) {
+                if (region.isActive && MLSplitTabletop(controls, region.frame, &_videoViewport, &controls)) {
+                    tabletop = YES;
+                    break;
+                }
+            }
+        }
+    }
+#endif
+    [onScreenControls layoutInArea:controls tabletop:tabletop];
+#endif
+
+    CGRect frame = self.videoFrame;
+    if (!CGRectEqualToRect(frame, _lastVideoFrame)) {
+        _lastVideoFrame = frame;
+        if (self.videoLayoutDidChange != nil) {
+            self.videoLayoutDidChange();
+        }
     }
 }
 
-- (CGPoint) adjustCoordinatesForVideoArea:(CGPoint)point {
-    // These are now relative to the StreamView, however we need to scale them
-    // further to make them relative to the actual video portion.
-    float x = point.x - self.bounds.origin.x;
-    float y = point.y - self.bounds.origin.y;
-    
-    // For some reason, we don't seem to always get to the bounds of the window
-    // so we'll subtract 1 pixel if we're to the left/below of the origin and
-    // and add 1 pixel if we're to the right/above. It should be imperceptible
-    // to the user but it will allow activation of gestures that require contact
-    // with the edge of the screen (like Aero Snap).
-    if (x < self.bounds.size.width / 2) {
-        x--;
-    }
-    else {
-        x++;
-    }
-    if (y < self.bounds.size.height / 2) {
-        y--;
-    }
-    else {
-        y++;
-    }
-    
-    // This logic mimics what iOS does with AVLayerVideoGravityResizeAspect
-    CGSize videoSize = [self getVideoAreaSize];
-    CGPoint videoOrigin = CGPointMake(self.bounds.size.width / 2 - videoSize.width / 2,
-                                      self.bounds.size.height / 2 - videoSize.height / 2);
-    
-    // Confine the cursor to the video region. We don't just discard events outside
-    // the region because we won't always get one exactly when the mouse leaves the region.
-    return CGPointMake(MIN(MAX(x, videoOrigin.x), videoOrigin.x + videoSize.width) - videoOrigin.x,
-                       MIN(MAX(y, videoOrigin.y), videoOrigin.y + videoSize.height) - videoOrigin.y);
+#if !TARGET_OS_TV
+- (void)safeAreaInsetsDidChange {
+    [super safeAreaInsetsDidChange];
+    [self setNeedsLayout];
+}
+#endif
+
+- (CGSize)getVideoAreaSize {
+    return self.videoFrame.size;
+}
+
+- (CGPoint)adjustCoordinatesForVideoArea:(CGPoint)point {
+    CGRect video = self.videoFrame;
+    // Preserve edge gestures by nudging input one point away from the video center.
+    CGFloat x = point.x + (point.x < CGRectGetMidX(video) ? -1 : 1);
+    CGFloat y = point.y + (point.y < CGRectGetMidY(video) ? -1 : 1);
+    return CGPointMake(MIN(MAX(x, CGRectGetMinX(video)), CGRectGetMaxX(video)) - CGRectGetMinX(video),
+                       MIN(MAX(y, CGRectGetMinY(video)), CGRectGetMaxY(video)) - CGRectGetMinY(video));
 }
 
 #if !TARGET_OS_TV
@@ -615,6 +636,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
 }
 
 - (void)touchesCancelled:(NSSet *)touches withEvent:(UIEvent *)event {
+    [onScreenControls handleTouchUpEvent:touches];
     [touchHandler touchesCancelled:touches withEvent:event];
     [self handleMouseButtonEvent:BUTTON_ACTION_RELEASE
                       forTouches:touches

@@ -156,6 +156,10 @@
     _streamMan = [[StreamManager alloc] initWithConfig:self.streamConfig
                                             renderView:_streamView
                                    connectionCallbacks:self];
+    __weak StreamManager *streamManager = _streamMan;
+    _streamView.videoLayoutDidChange = ^{
+        [streamManager updateRendererLayout];
+    };
     NSOperationQueue* opQueue = [[NSOperationQueue alloc] init];
     [opQueue addOperation:_streamMan];
     
@@ -240,7 +244,7 @@
     _spinner.center = CGPointMake(size.width / 2, _spinner.center.y);
     _tipLabel.center = CGPointMake(size.width / 2, _tipLabel.center.y);
 
-    [_streamMan updateRendererLayout];
+    [_streamView setNeedsLayout];
 }
 
 - (void)willMoveToParentViewController:(UIViewController *)parent {

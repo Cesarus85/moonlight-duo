@@ -60,7 +60,9 @@
     BOOL r3Set;
     
     BOOL _iPad;
+    CGRect _inputArea;
     CGRect _controlArea;
+    BOOL _tabletop;
     UIView* _view;
     OnScreenControlsLevel _level;
     BOOL _visible;
@@ -121,19 +123,6 @@ static float L3_Y;
     _swapABXY = streamConfig.swapABXYButtons;
     
     _iPad = ([UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPad);
-    _controlArea = CGRectMake(0, 0, _view.frame.size.width, _view.frame.size.height);
-    if (_iPad)
-    {
-        // Cut down the control area on an iPad so the controls are more reachable
-        _controlArea.size.height = _view.frame.size.height / 2.0;
-        _controlArea.origin.y = _view.frame.size.height - _controlArea.size.height;
-    }
-    else
-    {
-        _controlArea.origin.x = _controlArea.size.width * EDGE_WIDTH;
-        _controlArea.size.width -= _controlArea.origin.x * 2;
-    }
-    
     _aButton = [CALayer layer];
     _bButton = [CALayer layer];
     _xButton = [CALayer layer];
@@ -155,7 +144,32 @@ static float L3_Y;
     _leftStick = [CALayer layer];
     _rightStick = [CALayer layer];
     
+    [self layoutInArea:UIEdgeInsetsInsetRect(view.bounds, view.safeAreaInsets) tabletop:NO];
     return self;
+}
+
+- (void)layoutInArea:(CGRect)area tabletop:(BOOL)tabletop {
+    if (CGRectEqualToRect(_inputArea, area) && _tabletop == tabletop) {
+        return;
+    }
+
+    _inputArea = area;
+    _tabletop = tabletop;
+    _controlArea = area;
+    if (_iPad && !tabletop) {
+        // Keep the controls reachable on a full-size iPad.
+        _controlArea.size.height /= 2;
+        _controlArea.origin.y = CGRectGetMaxY(area) - _controlArea.size.height;
+    } else {
+        _controlArea = CGRectInset(area, CGRectGetWidth(area) * EDGE_WIDTH, tabletop ? 8 : 0);
+    }
+
+    if (_visible) {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        [self updateControls];
+        [CATransaction commit];
+    }
 }
 
 - (void) show {
@@ -862,6 +876,9 @@ static float L3_Y;
 }
 
 - (BOOL) isInDeadZone:(UITouch*) touch {
+    if (!CGRectContainsPoint(_inputArea, [touch locationInView:_view])) {
+        return NO;
+    }
     // Dynamically evaluate deadzones based on the controls
     // on screen at the time
     if (_leftButton.superlayer != nil && [self isDpadDeadZone:touch]) {
@@ -891,70 +908,70 @@ static float L3_Y;
 
 - (BOOL) isDpadDeadZone:(UITouch*) touch {
     return [self isDeadZone:touch
-                     startX:_view.frame.origin.x
+                     startX:CGRectGetMinX(_inputArea)
                      startY:_upButton.frame.origin.y
                        endX:_rightButton.frame.origin.x + _rightButton.frame.size.width
-                       endY:_view.frame.origin.y + _view.frame.size.height];
+                       endY:CGRectGetMaxY(_inputArea)];
 }
 
 - (BOOL) isAbxyDeadZone:(UITouch*) touch {
     return [self isDeadZone:touch
                      startX:_xButton.frame.origin.x
                      startY:_yButton.frame.origin.y
-                       endX:_view.frame.origin.x + _view.frame.size.width
-                       endY:_view.frame.origin.y + _view.frame.size.height];
+                       endX:CGRectGetMaxX(_inputArea)
+                       endY:CGRectGetMaxY(_inputArea)];
 }
 
 - (BOOL) isBumperDeadZone:(UITouch*) touch {
     return [self isDeadZone:touch
-                     startX:_view.frame.origin.x
+                     startX:CGRectGetMinX(_inputArea)
                      startY:_l2Button.frame.origin.y + _l2Button.frame.size.height
                        endX:_l1Button.frame.origin.x + _l1Button.frame.size.width
                        endY:_upButton.frame.origin.y]
     || [self isDeadZone:touch
                  startX:_r2Button.frame.origin.x
                  startY:_r2Button.frame.origin.y + _r2Button.frame.size.height
-                   endX:_view.frame.origin.x + _view.frame.size.width
+                   endX:CGRectGetMaxX(_inputArea)
                    endY:_yButton.frame.origin.y];
 }
 
 - (BOOL) isTriggerDeadZone:(UITouch*) touch {
     return [self isDeadZone:touch
-                     startX:_view.frame.origin.x
+                     startX:CGRectGetMinX(_inputArea)
                      startY:_l2Button.frame.origin.y
                        endX:_l2Button.frame.origin.x + _l2Button.frame.size.width
-                       endY:_view.frame.origin.y + _view.frame.size.height]
+                       endY:CGRectGetMaxY(_inputArea)]
     || [self isDeadZone:touch
                  startX:_r2Button.frame.origin.x
                  startY:_r2Button.frame.origin.y
-                   endX:_view.frame.origin.x + _view.frame.size.width
-                   endY:_view.frame.origin.y + _view.frame.size.height];
+                   endX:CGRectGetMaxX(_inputArea)
+                   endY:CGRectGetMaxY(_inputArea)];
 }
 
 - (BOOL) isL3R3DeadZone:(UITouch*) touch {
     return [self isDeadZone:touch
-                     startX:_view.frame.origin.x
+                     startX:CGRectGetMinX(_inputArea)
                      startY:_l3Button.frame.origin.y
-                       endX:_view.frame.origin.x
-                       endY:_view.frame.origin.y + _view.frame.size.height]
+                       endX:CGRectGetMinX(_inputArea)
+                       endY:CGRectGetMaxY(_inputArea)]
     || [self isDeadZone:touch
                  startX:_r3Button.frame.origin.x
                  startY:_r3Button.frame.origin.y
-                   endX:_view.frame.origin.x + _view.frame.size.width
-                   endY:_view.frame.origin.y + _view.frame.size.height];
+                   endX:CGRectGetMaxX(_inputArea)
+                   endY:CGRectGetMaxY(_inputArea)];
 }
 
 - (BOOL) isStartSelectDeadZone:(UITouch*) touch {
     return [self isDeadZone:touch
                      startX:_startButton.frame.origin.x
                      startY:_startButton.frame.origin.y
-                       endX:_view.frame.origin.x + _view.frame.size.width
-                       endY:_view.frame.origin.y + _view.frame.size.height]
+                       endX:CGRectGetMaxX(_inputArea)
+                       endY:CGRectGetMaxY(_inputArea)]
     || [self isDeadZone:touch
-                 startX:_view.frame.origin.x
+                 startX:CGRectGetMinX(_inputArea)
                  startY:_selectButton.frame.origin.y
                    endX:_selectButton.frame.origin.x + _selectButton.frame.size.width
-                   endY:_view.frame.origin.y + _view.frame.size.height];
+                   endY:CGRectGetMaxY(_inputArea)];
 }
 
 - (BOOL) isStickDeadZone:(UITouch*) touch {
@@ -962,12 +979,12 @@ static float L3_Y;
                      startX:_leftStickBackground.frame.origin.x - 15
                      startY:_leftStickBackground.frame.origin.y - 15
                        endX:_leftStickBackground.frame.origin.x + _leftStickBackground.frame.size.width + 15
-                       endY:_view.frame.origin.y + _view.frame.size.height]
+                       endY:CGRectGetMaxY(_inputArea)]
     || [self isDeadZone:touch
                  startX:_rightStickBackground.frame.origin.x - 15
                  startY:_rightStickBackground.frame.origin.y - 15
                    endX:_rightStickBackground.frame.origin.x + _rightStickBackground.frame.size.width + 15
-                   endY:_view.frame.origin.y + _view.frame.size.height];
+                   endY:CGRectGetMaxY(_inputArea)];
 }
 
 - (BOOL) isDeadZone:(UITouch*) touch startX:(float)deadZoneStartX startY:(float)deadZoneStartY endX:(float)deadZoneEndX endY:(float)deadZoneEndY {

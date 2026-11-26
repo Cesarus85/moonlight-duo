@@ -28,6 +28,8 @@
      interactionDelegate:(id<UserInteractionDelegate>)interactionDelegate
                   config:(StreamConfiguration*)streamConfig;
 - (void) showOnScreenControls;
+@property (nonatomic, readonly) CGRect videoFrame;
+@property (nonatomic, copy) void (^videoLayoutDidChange)(void);
 - (OnScreenControlsLevel) getCurrentOscState;
 
 #if !TARGET_OS_TV

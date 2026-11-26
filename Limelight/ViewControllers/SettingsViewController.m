@@ -9,6 +9,7 @@
 #import "SettingsViewController.h"
 #import "TemporarySettings.h"
 #import "DataManager.h"
+#import "../Input/DuoDisplayLayout.h"
 
 #import <VideoToolbox/VideoToolbox.h>
 #import <AVFoundation/AVFoundation.h>
@@ -16,6 +17,11 @@
 @implementation SettingsViewController {
     NSInteger _bitrate;
     NSInteger _lastSelectedResolutionIndex;
+    CGFloat _horizontalSafeAreaPadding;
+#if !TARGET_OS_TV
+    UISwitch *_matchDisplaySwitch;
+    UISwitch *_tabletopSwitch;
+#endif
 }
 
 @dynamic overrideUserInterfaceStyle;
@@ -94,21 +100,24 @@ CGSize resolutionTable[RESOLUTION_TABLE_SIZE];
     // Add a bit of padding so the view doesn't end right at the button of the display
     self.scrollView.contentSize = CGSizeMake(self.scrollView.contentSize.width,
                                              highestViewY + 20);
+#if !TARGET_OS_TV
+    if (_matchDisplaySwitch.isOn) {
+        [self updateResolutionDisplayViewText];
+    }
+#endif
 }
 
-// Adjust the subviews for the safe area on the iPhone X.
 - (void)viewSafeAreaInsetsDidChange {
     [super viewSafeAreaInsetsDidChange];
-    
-    if (@available(iOS 11.0, *)) {
-        for (UIView* view in self.view.subviews) {
-            // HACK: The official safe area is much too large for our purposes
-            // so we'll just use the presence of any safe area to indicate we should
-            // pad by 20.
-            if (self.view.safeAreaInsets.left >= 20 || self.view.safeAreaInsets.right >= 20) {
-                view.frame = CGRectMake(view.frame.origin.x + 20, view.frame.origin.y, view.frame.size.width, view.frame.size.height);
-            }
+
+    UIEdgeInsets safeArea = self.view.safeAreaInsets;
+    CGFloat padding = safeArea.left >= 20 || safeArea.right >= 20 ? 20 : 0;
+    CGFloat delta = padding - _horizontalSafeAreaPadding;
+    if (delta != 0) {
+        for (UIView *view in self.scrollView.subviews) {
+            view.frame = CGRectOffset(view.frame, delta, 0);
         }
+        _horizontalSafeAreaPadding = padding;
     }
 }
 
@@ -141,7 +150,7 @@ BOOL isCustomResolution(CGSize res) {
     _bitrate = bitrateTable[[self getSliderValueForBitrate:[currentSettings.bitrate intValue]]];
 
     // Get the size of the screen with and without safe area insets
-    UIWindow *window = UIApplication.sharedApplication.windows.firstObject;
+    UIWindow *window = [self settingsWindow];
     CGFloat screenScale = window.screen.scale;
     CGFloat safeAreaWidth = (window.frame.size.width - window.safeAreaInsets.left - window.safeAreaInsets.right) * screenScale;
     CGFloat fullScreenWidth = window.frame.size.width * screenScale;
@@ -189,14 +198,12 @@ BOOL isCustomResolution(CGSize res) {
     }
 
     // Only show the 120 FPS option if we have a > 60-ish Hz display
-    bool enable120Fps = false;
-    if (@available(iOS 10.3, tvOS 10.3, *)) {
-        if ([UIScreen mainScreen].maximumFramesPerSecond > 62) {
-            enable120Fps = true;
-        }
-    }
-    if (!enable120Fps) {
+    UIScreen *screen = window.windowScene.screen ?: window.screen ?: UIScreen.mainScreen;
+    if (screen.maximumFramesPerSecond <= 62) {
         [self.framerateSelector removeSegmentAtIndex:2 animated:NO];
+        if (framerate == 2) {
+            framerate = 1;
+        }
     }
 
     // Disable codec selector segments for unsupported codecs
@@ -261,8 +268,88 @@ BOOL isCustomResolution(CGSize res) {
     [self.bitrateSlider setMaximumValue:(sizeof(bitrateTable) / sizeof(*bitrateTable)) - 1];
     [self.bitrateSlider setValue:[self getSliderValueForBitrate:_bitrate] animated:YES];
     [self.bitrateSlider addTarget:self action:@selector(bitrateSliderMoved) forControlEvents:UIControlEventValueChanged];
+#if !TARGET_OS_TV
+    [self addDisplayOptions];
+#endif
     [self updateBitrateText];
     [self updateResolutionDisplayViewText];
+}
+
+- (UIWindow *)settingsWindow {
+    return self.view.window ?: self.parentViewController.view.window ?: UIApplication.sharedApplication.windows.firstObject;
+}
+
+#if !TARGET_OS_TV
+- (UIStackView *)displayOptionWithTitle:(NSString *)title toggle:(UISwitch *)toggle {
+    UILabel *label = [[UILabel alloc] init];
+    label.text = title;
+    label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+    label.adjustsFontForContentSizeCategory = YES;
+    label.adjustsFontSizeToFitWidth = YES;
+    label.minimumScaleFactor = 0.8;
+    toggle.accessibilityLabel = title;
+
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[label, toggle]];
+    row.alignment = UIStackViewAlignmentCenter;
+    row.spacing = 8;
+    return row;
+}
+
+- (void)addDisplayOptions {
+    NSUserDefaults *preferences = NSUserDefaults.standardUserDefaults;
+    _matchDisplaySwitch = [[UISwitch alloc] init];
+    _matchDisplaySwitch.on = [preferences boolForKey:MLMatchDisplayKey];
+    [_matchDisplaySwitch addTarget:self action:@selector(matchDisplayChanged) forControlEvents:UIControlEventValueChanged];
+    self.resolutionSelector.enabled = !_matchDisplaySwitch.isOn;
+
+    _tabletopSwitch = [[UISwitch alloc] init];
+    _tabletopSwitch.on = MLTabletopEnabled();
+    [_tabletopSwitch addTarget:self action:@selector(tabletopChanged) forControlEvents:UIControlEventValueChanged];
+    BOOL german = [NSLocale.preferredLanguages.firstObject hasPrefix:@"de"];
+    UIStackView *autoRow = [self displayOptionWithTitle:german ? @"An Display anpassen" : @"Match display"
+                                                toggle:_matchDisplaySwitch];
+    UIStackView *tabletopRow = [self displayOptionWithTitle:german ? @"Duo-Tischmodus" : @"Duo tabletop mode"
+                                                    toggle:_tabletopSwitch];
+    UIStackView *options = [[UIStackView alloc] initWithArrangedSubviews:@[autoRow, tabletopRow]];
+    options.axis = UILayoutConstraintAxisVertical;
+    options.spacing = 8;
+
+    CGRect reference = self.resolutionDisplayView.frame;
+    CGFloat rowY = CGRectGetMaxY(reference) + 8;
+    CGFloat optionsHeight = 76;
+    for (UIView *view in self.scrollView.subviews) {
+        if (CGRectGetMinY(view.frame) >= CGRectGetMaxY(reference) &&
+            ([view isKindOfClass:UILabel.class] || [view isKindOfClass:UISegmentedControl.class] ||
+             [view isKindOfClass:UISlider.class])) {
+            view.frame = CGRectOffset(view.frame, 0, optionsHeight + 8);
+        }
+    }
+    options.frame = CGRectMake(CGRectGetMinX(reference) + 8, rowY, CGRectGetWidth(reference) - 16, optionsHeight);
+    [self.scrollView addSubview:options];
+}
+
+- (void)matchDisplayChanged {
+    [NSUserDefaults.standardUserDefaults setBool:_matchDisplaySwitch.isOn forKey:MLMatchDisplayKey];
+    self.resolutionSelector.enabled = !_matchDisplaySwitch.isOn;
+    [self updateBitrate];
+    [self updateResolutionDisplayViewText];
+}
+
+- (void)tabletopChanged {
+    [NSUserDefaults.standardUserDefaults setBool:_tabletopSwitch.isOn forKey:MLDuoTabletopKey];
+}
+#endif
+
+- (CGSize)requestedStreamSize {
+#if !TARGET_OS_TV
+    if (_matchDisplaySwitch.isOn) {
+        CGSize resolution = MLStreamSizeForDisplay([self settingsWindow]);
+        if (resolution.width >= 64 && resolution.height >= 64) {
+            return resolution;
+        }
+    }
+#endif
+    return CGSizeMake([self getChosenStreamWidth], [self getChosenStreamHeight]);
 }
 
 - (void) touchModeChanged {
@@ -272,8 +359,9 @@ BOOL isCustomResolution(CGSize res) {
 
 - (void) updateBitrate {
     NSInteger fps = [self getChosenFrameRate];
-    NSInteger width = [self getChosenStreamWidth];
-    NSInteger height = [self getChosenStreamHeight];
+    CGSize resolution = [self requestedStreamSize];
+    NSInteger width = (NSInteger)resolution.width;
+    NSInteger height = (NSInteger)resolution.height;
     NSInteger defaultBitrate;
     
     // This logic is shamelessly stolen from Moonlight Qt:
@@ -431,8 +519,9 @@ BOOL isCustomResolution(CGSize res) {
 }
 
 - (void) updateResolutionDisplayViewText {
-    NSInteger width = [self getChosenStreamWidth];
-    NSInteger height = [self getChosenStreamHeight];
+    CGSize resolution = [self requestedStreamSize];
+    NSInteger width = (NSInteger)resolution.width;
+    NSInteger height = (NSInteger)resolution.height;
     CGFloat viewFrameWidth = self.resolutionDisplayView.frame.size.width;
     CGFloat viewFrameHeight = self.resolutionDisplayView.frame.size.height;
     CGFloat padding = 10;

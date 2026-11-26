@@ -1,24 +1,26 @@
-# Moonlight iOS/tvOS
+# Moonlight Duo
 
-[![CI](https://github.com/moonlight-stream/moonlight-ios/actions/workflows/ci.yml/badge.svg)](https://github.com/moonlight-stream/moonlight-ios/actions/workflows/ci.yml)
+Moonlight Duo is an unofficial fork of [Moonlight for iOS/tvOS](https://github.com/moonlight-stream/moonlight-ios) for streaming PC games to iPhone Duo with Sunshine or NVIDIA GameStream. This source matches the installed test version **9.0.2 (build 4)**.
 
-[Moonlight for iOS/tvOS](https://moonlight-stream.org) is an open source client for [Sunshine](https://github.com/LizardByte/Sunshine) and NVIDIA GameStream. Moonlight for iOS/tvOS allows you to stream your full collection of games and apps from your powerful desktop computer to your iOS device or Apple TV.
+## What's in build 4
 
-Moonlight also has a [PC client](https://github.com/moonlight-stream/moonlight-qt) and [Android client](https://github.com/moonlight-stream/moonlight-android).
+- **Match display** (*An Display anpassen*) picks a resolution when a stream starts based on the active display, with a 2560-pixel limit on the long edge.
+- **Touch controls** move when the window changes size. Select **Touch Mode → Touchpad** and **On-Screen Controls → Full** to use the full on-screen gamepad.
+- **Duo tabletop mode** uses the upper half for video and the lower half for touch controls when the device is partially open with a horizontal fold. It is on by default and can be turned off in Settings.
+- **Per-stream profiles** appear before launch or resume. **On the go** (*Unterwegs*) requests 1280 × 900 at 60 FPS and 10 Mbps. **Data saver** (*Sparprofil*) requests 1280 × 900 at 30 FPS and 5 Mbps. **My settings** uses your saved preferences. The presets apply only to the selected stream.
 
-Check out [the Moonlight wiki](https://github.com/moonlight-stream/moonlight-docs/wiki) for more detailed project information, setup guide, or troubleshooting steps.
+The test build was built with the iOS 27.2 SDK, signed, installed, and launched on a physical iPhone Duo. Display changes and the tabletop layout were checked with a test image in the Duo simulator. Preset selection was checked with simulated launches. A live stream over cellular has yet to be verified.
 
-[![Moonlight for iOS and tvOS](https://moonlight-stream.org/images/App_Store_Badge_135x40.svg)](https://apps.apple.com/us/app/moonlight-game-streaming/id1000551566)
+## Build and install
 
-## Building
-* Install Xcode from the [App Store page](https://apps.apple.com/us/app/xcode/id497799835)
-* Run `git clone --recursive https://github.com/moonlight-stream/moonlight-ios.git`
-  *  If you've already clone the repo without `--recursive`, run `git submodule update --init --recursive`
-* Open Moonlight.xcodeproj in Xcode
-* To run on a real device, you will need to locally modify the signing options:
-    * Click on "Moonlight" at the top of the left sidebar
-    * Click on the "Signing & Capabilities" tab
-    * Under "Targets", select "Moonlight" (for iOS/iPadOS) or "Moonlight TV" (for tvOS)
-    * In the "Team" dropdown, select your name. If your name doesn't appear, you may need to sign into Xcode with your Apple account.
-    * Change the "Bundle Identifier" to something different. You can add your name or some random letters to make it unique.
-    * Now you can select your Apple device in the top bar as a target and click the Play button to run.
+Use Xcode 27.1 or later with an iOS 27.1 or later SDK. Build 4 was tested with Xcode 27.2.
+
+```sh
+git clone --recursive https://github.com/Cesarus85/moonlight-duo.git
+cd moonlight-duo
+open Moonlight.xcodeproj
+```
+
+Select the **Moonlight** target and your development team under **Signing & Capabilities**. Use a unique bundle identifier if Xcode rejects the placeholder. Connect and pair your iPhone, enable Developer Mode on the phone, then choose it as the run destination and click **Run**. The app appears as **Moonlight Duo**. For host setup, see the [Moonlight setup guide](https://github.com/moonlight-stream/moonlight-docs/wiki/Setup-Guide).
+
+This fork builds on [Moonlight iOS](https://github.com/moonlight-stream/moonlight-ios) and the scene lifecycle and resizing changes from [upstream PR #729](https://github.com/moonlight-stream/moonlight-ios/pull/729). See [LICENSE.txt](LICENSE.txt) for GPLv3.
